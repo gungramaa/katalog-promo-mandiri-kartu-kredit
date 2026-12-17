@@ -1,0 +1,42 @@
+<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Katalog Promo Mandiri Kartu Kredit</title><link rel="stylesheet" href="assets/style.css"></head><body>
+<header class="hero"><div class="wrap">
+ <div class="brand" id="brand"></div><h1>Katalog Promo Merchant</h1><p>Temukan promo terbaik untuk Anda di Bali, NTB, dan NTT.</p>
+ <div class="filters"><input type="search" id="q" placeholder="Cari merchant atau promo..."><select id="fa"></select><select id="fc"></select><button class="btn gold" id="reset">Reset</button></div>
+</div></header>
+<main class="wrap"><p class="count" id="count">Memuat...</p><div id="err"></div><div class="grid" id="grid"></div></main>
+<footer class="foot">© <span id="yr"></span> Katalog Promo Mandiri Kartu Kredit · <a href="admin.html">Admin</a></footer>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script><script src="common.js"></script>
+<script>
+document.getElementById('brand').innerHTML = brand() + '<span>Mandiri Kartu Kredit</span>';
+document.getElementById('yr').textContent = new Date().getFullYear();
+const $ = id => document.getElementById(id); let ALL = [];
+function render() {
+  const q = $('q').value.trim().toLowerCase(), a = $('fa').value, c = $('fc').value;
+  const r = ALL.filter(p => (!q || (p.merchant_name + ' ' + p.headline).toLowerCase().includes(q)) && (!a || p.promo_areas.some(x => x.areas.name === a)) && (!c || p.categories.name === c));
+  $('count').textContent = r.length + ' promo ditemukan';
+  $('grid').innerHTML = r.map(p => { const lg = logoUrl(p.logo_path);
+    return `<a class="card" href="${esc(p.promo_url)}" target="_blank" rel="noopener noreferrer"><div class="card-top">
+    ${lg ? `<img class="merchant-logo" src="${esc(lg)}" alt="Logo ${esc(p.merchant_name)}" loading="lazy">` : `<div class="merchant-logo ph">${esc(p.merchant_name[0].toUpperCase())}</div>`}
+    <span class="chip">${esc(p.categories.name)}</span></div><h3>${esc(p.merchant_name)}</h3><p class="headline">${esc(p.headline)}</p>
+    ${p.description ? `<p class="desc">${esc(p.description)}</p>` : ''}
+    <ul class="meta"><li><b>Periode:</b> ${fmtDate(p.start_date)} – ${fmtDate(p.end_date)}</li><li><b>Area:</b> ${esc(p.promo_areas.map(x => x.areas.name).sort().join(', '))}</li></ul><span class="more">Lihat promo →</span></a>`; }).join('')
+    || '<div class="empty">Belum ada promo yang sesuai dengan pencarian Anda.</div>';
+}
+async function load() {
+  if (!configured()) { $('count').textContent = ''; $('err').innerHTML = '<div class="empty">Isi config.js dengan URL dan anon key Supabase terlebih dahulu.</div>'; return; }
+  const [p, a, c] = await Promise.all([
+    sb.from('promos').select('*,categories(name),promo_areas(areas(name))').order('end_date'),
+    sb.from('areas').select('name').order('name'), sb.from('categories').select('name').order('name')]);
+  if (p.error || a.error || c.error) { const er = p.error || a.error || c.error; console.error(er); $('count').textContent = ''; $('err').innerHTML = '<div class="empty">Gagal memuat data: ' + esc(er.message) + ' (kode: ' + esc(er.code || '-') + ')</div>'; return; }
+  const t = today(); // pengaman tambahan; aturan utama dijaga RLS di database
+  ALL = p.data.filter(x => x.is_active && x.start_date <= t && t <= x.end_date);
+  $('fa').innerHTML = '<option value="">Semua Area</option>' + a.data.map(x => `<option>${esc(x.name)}</option>`).join('');
+  $('fc').innerHTML = '<option value="">Semua Kategori</option>' + c.data.map(x => `<option>${esc(x.name)}</option>`).join('');
+  render();
+}
+['q', 'fa', 'fc'].forEach(i => $(i).addEventListener('input', render));
+$('reset').onclick = () => { $('q').value = ''; $('fa').value = ''; $('fc').value = ''; render(); };
+load();
+</script></body></html>

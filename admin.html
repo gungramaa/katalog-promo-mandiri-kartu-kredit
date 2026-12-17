@@ -1,0 +1,142 @@
+<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Admin – Katalog Promo Mandiri</title><link rel="stylesheet" href="assets/style.css"></head><body>
+<div id="app"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="config.js"></script><script src="common.js"></script>
+<script>
+const app = document.getElementById('app');
+const SL = { aktif: 'Aktif', kedaluwarsa: 'Kedaluwarsa', nonaktif: 'Nonaktif', belum: 'Belum dimulai' };
+let S = { sub: 'dash', promos: [], areas: [], cats: [], editing: null, msg: '', af: { q: '', area: '', cat: '', st: '', sort: 'new' }, user: null };
+const st = p => { const t = today(); return !p.is_active ? 'nonaktif' : p.end_date < t ? 'kedaluwarsa' : p.start_date > t ? 'belum' : 'aktif'; };
+const names = p => p.promo_areas.map(x => x.areas.name).sort();
+const opts = (a, v, ph) => (ph ? `<option value="">${ph}</option>` : '') + a.map(x => `<option value="${esc(x.id ?? x)}" ${(x.id ?? x) == v ? 'selected' : ''}>${esc(x.name ?? x)}</option>`).join('');
+
+function loginView(msg) {
+  app.innerHTML = `<div class="login-body"><form class="login-box form" id="lf"><p>${brand()}</p><h2>Login Admin</h2>
+  ${!configured() ? '<div class="alert err">Isi config.js terlebih dahulu.</div>' : ''}${msg ? `<div class="alert err">${esc(msg)}</div>` : ''}
+  <label>Email</label><input type="text" name="email" autocomplete="username" required><label>Password</label><input type="password" name="password" autocomplete="current-password" required>
+  <p><button class="btn gold" style="width:100%">Masuk</button></p><p style="text-align:center"><a href="index.html">← Kembali ke katalog</a></p></form></div>`;
+  document.getElementById('lf').onsubmit = async e => {
+    e.preventDefault(); const f = e.target; f.querySelector('button').disabled = true;
+    const { error } = await sb.auth.signInWithPassword({ email: f.email.value.trim(), password: f.password.value });
+    if (error) return loginView('Email atau password salah.'); boot();
+  };
+}
+async function isAdmin(uid) { const { data, error } = await sb.from('admins').select('user_id').eq('user_id', uid).maybeSingle(); if (error) console.error('Cek admin gagal:', error); return !!data; }
+async function boot() {
+  if (!configured()) return loginView();
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) return loginView();
+  if (!(await isAdmin(session.user.id))) { await sb.auth.signOut(); return loginView('Akun ini bukan admin.'); }
+  S.user = session.user.email; await refresh(); render();
+}
+async function refresh() {
+  const [p, a, c] = await Promise.all([
+    sb.from('promos').select('*,categories(name),promo_areas(area_id,areas(name))').order('id', { ascending: false }),
+    sb.from('areas').select('*').order('name'), sb.from('categories').select('*').order('name')]);
+  const e = p.error || a.error || c.error; if (e) S.msg = '!' + e.message;
+  S.promos = p.data || []; S.areas = a.data || []; S.cats = c.data || [];
+}
+const used = (t, id) => S.promos.filter(p => t === 'a' ? p.promo_areas.some(x => x.area_id === id) : p.category_id === id).length;
+
+function dash() {
+  const c = k => S.promos.filter(p => st(p) === k).length;
+  return `<div class="stats">${[['Total Promo', S.promos.length], ['Aktif (tampil)', c('aktif')], ['Kedaluwarsa', c('kedaluwarsa')], ['Nonaktif / Diarsipkan', c('nonaktif')], ['Belum Dimulai', c('belum')]]
+    .map(x => `<div class="stat"><b>${x[1]}</b><span>${x[0]}</span></div>`).join('')}</div>
+  <div class="panel"><button class="btn gold" data-act="new">+ Tambah Promo</button> <button class="btn light" data-sub="promos">Kelola Promo</button></div>`;
+}
+function list() {
+  const f = S.af, q = f.q.toLowerCase();
+  const r = S.promos.filter(p => (!q || (p.merchant_name + ' ' + p.headline).toLowerCase().includes(q)) && (!f.area || p.promo_areas.some(x => x.area_id == f.area)) && (!f.cat || p.category_id == f.cat) && (!f.st || st(p) === f.st));
+  r.sort({ new: (a, b) => b.id - a.id, mer: (a, b) => a.merchant_name.localeCompare(b.merchant_name), mulai: (a, b) => b.start_date.localeCompare(a.start_date), end: (a, b) => a.end_date.localeCompare(b.end_date) }[f.sort]);
+  return `<div class="bar"><input id="aq" type="search" placeholder="Cari merchant / headline" value="${esc(f.q)}"><select id="aa">${opts(S.areas, f.area, 'Semua Area')}</select><select id="ac">${opts(S.cats, f.cat, 'Semua Kategori')}</select>
+  <select id="as"><option value="">Semua Status</option>${Object.entries(SL).map(([k, v]) => `<option value="${k}" ${f.st === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+  <select id="ao">${[['new', 'Terbaru'], ['mer', 'Merchant A-Z'], ['mulai', 'Tanggal mulai'], ['end', 'Segera berakhir']].map(([k, v]) => `<option value="${k}" ${f.sort === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+  <button class="btn gold" data-act="new">+ Tambah</button></div>
+  <div class="panel tbl-wrap"><table><tr><th>Logo</th><th>Merchant / Headline</th><th>Kategori</th><th>Area</th><th>Periode</th><th>Status</th><th>Aksi</th></tr>
+  ${r.map(p => `<tr><td>${p.logo_path ? `<img src="${esc(logoUrl(p.logo_path))}" alt="">` : ''}</td><td><b>${esc(p.merchant_name)}</b><br><span class="hint">${esc(p.headline)}</span></td><td>${esc(p.categories.name)}</td><td>${esc(names(p).join(', '))}</td>
+  <td>${fmtDate(p.start_date)}<br>s/d ${fmtDate(p.end_date)}</td><td><span class="badge b-${st(p)}">${SL[st(p)]}</span></td>
+  <td><div class="acts"><button class="btn sm light" data-edit="${p.id}">Edit</button><button class="btn sm light" data-tog="${p.id}">${p.is_active ? 'Nonaktifkan' : 'Aktifkan'}</button><button class="btn sm danger" data-del="${p.id}">Hapus</button></div></td></tr>`).join('') || '<tr><td colspan="7">Tidak ada data.</td></tr>'}</table></div>`;
+}
+function form() {
+  const p = S.editing, sel = p.promo_areas.map(x => x.area_id);
+  return `<form class="panel form" id="pf"><label>Nama Merchant *</label><input type="text" name="merchant_name" maxlength="120" value="${esc(p.merchant_name)}" required>
+  <label>Headline Promo *</label><input type="text" name="headline" maxlength="255" value="${esc(p.headline)}" required>
+  <label>URL Resmi Promo Mandiri *</label><input type="url" name="promo_url" maxlength="500" placeholder="https://..." value="${esc(p.promo_url)}" required>
+  <div class="row"><div><label>Tanggal Mulai *</label><input type="date" name="start_date" value="${p.start_date}" required></div><div><label>Tanggal Berakhir *</label><input type="date" name="end_date" value="${p.end_date}" required></div></div>
+  <div class="row"><div><label>Kategori *</label><select name="category_id" required>${opts(S.cats, p.category_id, '-- Pilih --')}</select></div>
+  <div><label>Status Publikasi</label><select name="is_active"><option value="1" ${p.is_active ? 'selected' : ''}>Aktif</option><option value="0" ${!p.is_active ? 'selected' : ''}>Nonaktif</option></select></div></div>
+  <label>Area * (boleh lebih dari satu)</label><div class="checks">${S.areas.map(a => `<label><input type="checkbox" name="areas" value="${a.id}" ${sel.includes(a.id) ? 'checked' : ''}> ${esc(a.name)}</label>`).join('')}</div>
+  <label>Logo Merchant (opsional)</label>${p.logo_path ? `<img src="${esc(logoUrl(p.logo_path))}" alt="" style="width:80px;height:80px;object-fit:contain;display:block;margin-bottom:6px">` : ''}
+  <input type="file" name="logo" accept=".jpg,.jpeg,.png,.webp"><span class="hint">JPG/PNG/WEBP, maks. 2 MB</span>
+  <label>Deskripsi Singkat (opsional)</label><textarea name="description" rows="3" maxlength="1000">${esc(p.description || '')}</textarea>
+  <p><button class="btn gold" id="sv">Simpan</button> <button type="button" class="btn light" data-act="cancel">Batal</button></p></form>`;
+}
+function master(t) {
+  const arr = t === 'a' ? S.areas : S.cats, L = t === 'a' ? 'Area' : 'Kategori';
+  return `<form class="panel bar" data-add="${t}"><input name="n" maxlength="50" placeholder="${L} baru" required><button class="btn gold">+ Tambah ${L}</button></form>
+  <div class="panel tbl-wrap"><table><tr><th>Nama</th><th>Dipakai promo</th><th>Aksi</th></tr>${arr.map(x => `<tr><td>${esc(x.name)}</td><td>${used(t, x.id)}</td>
+  <td><div class="acts"><button class="btn sm light" data-ren="${t}|${x.id}">Ganti nama</button><button class="btn sm danger" data-rm="${t}|${x.id}">Hapus</button></div></td></tr>`).join('')}</table></div>`;
+}
+function account() {
+  return `<form class="panel form" id="pw"><p>Masuk sebagai <b>${esc(S.user)}</b></p><label>Password Baru (min. 8 karakter)</label><input type="password" name="p1" required><label>Ulangi Password Baru</label><input type="password" name="p2" required>
+  <p><button class="btn gold">Ganti Password</button></p><p class="hint">Admin baru ditambahkan lewat Supabase (lihat README).</p></form>`;
+}
+function render() {
+  const tabs = [['dash', 'Dashboard'], ['promos', 'Promo'], ['areas', 'Area'], ['cats', 'Kategori'], ['akun', 'Akun']];
+  const title = S.editing ? (S.editing.id ? 'Edit Promo' : 'Tambah Promo') : tabs.find(t => t[0] === S.sub)[1];
+  const body = S.editing ? form() : { dash, promos: list, areas: () => master('a'), cats: () => master('c'), akun: account }[S.sub]();
+  const m = S.msg; S.msg = '';
+  app.innerHTML = `<div class="topbar"><div class="wrap"><div class="brand">${brand()}Admin Promo</div>${tabs.map(([k, v]) => `<a href="#" class="${S.sub === k ? 'on' : ''}" data-sub="${k}">${v}</a>`).join('')}
+  <span class="sp"></span><a href="index.html" target="_blank">Lihat Katalog</a><a href="#" data-act="out">Keluar</a></div></div>
+  <main class="wrap page"><h2>${title}</h2>${m ? `<div class="alert ${m[0] === '!' ? 'err' : 'ok'}">${esc(m.replace(/^!/, ''))}</div>` : ''}${body}</main>`;
+}
+const blank = () => ({ id: 0, merchant_name: '', headline: '', promo_url: '', start_date: today(), end_date: '', category_id: '', description: '', is_active: true, logo_path: null, promo_areas: [] });
+const dbErr = e => e.code === '23503' ? 'Masih dipakai oleh data promo. Perbarui promo terkait terlebih dahulu.' : e.code === '23505' ? 'Nama sudah ada.' : e.message;
+
+async function savePromo(f) {
+  const d = new FormData(f), ids = d.getAll('areas').map(Number), errs = [], file = f.logo.files[0];
+  if (d.get('end_date') < d.get('start_date')) errs.push('Tanggal berakhir tidak boleh sebelum tanggal mulai.');
+  if (!/^https?:\/\//i.test(d.get('promo_url'))) errs.push('URL harus diawali http:// atau https://');
+  if (!ids.length) errs.push('Pilih minimal satu area.');
+  const ext = file && { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[file.type];
+  if (file && !ext) errs.push('Logo harus berupa JPG, PNG, atau WEBP.');
+  if (file && file.size > 2 * 1024 * 1024) errs.push('Ukuran logo maksimal 2 MB.');
+  if (errs.length) return alert(errs.join('\n'));
+  f.querySelector('#sv').disabled = true;
+  const old = S.editing.logo_path; let nl = null;
+  if (file) { nl = crypto.randomUUID() + '.' + ext; const up = await sb.storage.from('logos').upload(nl, file, { contentType: file.type }); if (up.error) { S.msg = '!Upload logo gagal: ' + up.error.message; return render(); } }
+  const payload = { merchant_name: d.get('merchant_name').trim(), headline: d.get('headline').trim(), promo_url: d.get('promo_url').trim(), logo_path: nl || old, start_date: d.get('start_date'),
+    end_date: d.get('end_date'), category_id: +d.get('category_id'), description: d.get('description').trim(), is_active: d.get('is_active') === '1' };
+  const r = await sb.rpc('save_promo', { p_id: S.editing.id || null, p: payload, area_ids: ids });
+  if (r.error) { if (nl) await sb.storage.from('logos').remove([nl]); S.msg = '!' + r.error.message; return render(); }
+  if (nl && old) await sb.storage.from('logos').remove([old]);
+  S.editing = null; S.msg = 'Promo berhasil disimpan.'; await refresh(); render();
+}
+document.addEventListener('click', async e => {
+  const t = e.target.closest('[data-sub],[data-act],[data-edit],[data-tog],[data-del],[data-ren],[data-rm]'); if (!t) return; e.preventDefault(); const D = t.dataset;
+  if (D.sub) { S.sub = D.sub; S.editing = null; }
+  else if (D.act === 'new') { S.sub = 'promos'; S.editing = blank(); }
+  else if (D.act === 'cancel') S.editing = null;
+  else if (D.act === 'out') { await sb.auth.signOut(); return loginView(); }
+  else if (D.edit) S.editing = { ...S.promos.find(x => x.id == D.edit) };
+  else if (D.tog) { const p = S.promos.find(x => x.id == D.tog); const { error } = await sb.from('promos').update({ is_active: !p.is_active }).eq('id', p.id); S.msg = error ? '!' + error.message : 'Status promo diperbarui.'; await refresh(); }
+  else if (D.del) { if (!confirm('Hapus promo ini secara permanen?')) return; const p = S.promos.find(x => x.id == D.del);
+    const { error } = await sb.from('promos').delete().eq('id', p.id); if (!error && p.logo_path) await sb.storage.from('logos').remove([p.logo_path]); S.msg = error ? '!' + error.message : 'Promo dihapus.'; await refresh(); }
+  else if (D.ren) { const [ty, id] = D.ren.split('|'), tb = ty === 'a' ? 'areas' : 'categories', cur = S[ty === 'a' ? 'areas' : 'cats'].find(x => x.id == id);
+    const n = (prompt('Nama baru:', cur.name) || '').trim(); if (!n) return; const { error } = await sb.from(tb).update({ name: n }).eq('id', id); S.msg = error ? '!' + dbErr(error) : 'Disimpan.'; await refresh(); }
+  else if (D.rm) { const [ty, id] = D.rm.split('|'), tb = ty === 'a' ? 'areas' : 'categories'; if (!confirm('Hapus data ini?')) return;
+    const { error } = await sb.from(tb).delete().eq('id', id); S.msg = error ? '!' + dbErr(error) : 'Dihapus.'; await refresh(); }
+  render();
+});
+document.addEventListener('input', e => { const m = { aq: 'q' }[e.target.id]; if (m) { S.af[m] = e.target.value; render(); const el = document.getElementById(e.target.id); el.focus(); el.setSelectionRange(el.value.length, el.value.length); } });
+document.addEventListener('change', e => { const m = { aa: 'area', ac: 'cat', as: 'st', ao: 'sort' }[e.target.id]; if (m) { S.af[m] = e.target.value; render(); } });
+document.addEventListener('submit', async e => {
+  e.preventDefault(); const f = e.target;
+  if (f.id === 'pf') return savePromo(f);
+  if (f.dataset.add) { const t = f.dataset.add, { error } = await sb.from(t === 'a' ? 'areas' : 'categories').insert({ name: f.n.value.trim() }); S.msg = error ? '!' + dbErr(error) : 'Ditambahkan.'; await refresh(); return render(); }
+  if (f.id === 'pw') { if (f.p1.value.length < 8) return alert('Password minimal 8 karakter.'); if (f.p1.value !== f.p2.value) return alert('Konfirmasi tidak cocok.');
+    const { error } = await sb.auth.updateUser({ password: f.p1.value }); S.msg = error ? '!' + error.message : 'Password berhasil diganti.'; render(); }
+});
+boot();
+</script></body></html>

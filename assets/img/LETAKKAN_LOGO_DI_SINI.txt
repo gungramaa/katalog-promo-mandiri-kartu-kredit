@@ -1,0 +1,1 @@
+Letakkan logo Bank Mandiri di sini dengan nama logo-mandiri.png (atau ubah BRAND_LOGO di config.js).
